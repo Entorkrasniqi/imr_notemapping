@@ -1,12 +1,12 @@
 import XCTest
 @testable import NoteMap
 
-/// The native editor must hand back exactly what the web app's Tiptap
-/// editor would have stored, or notes edited on one client could render
-/// differently — or fail to load — on the other. These fixtures are in
-/// Tiptap's own `getJSON()` shape for the extensions in
-/// `lib/editor/extensions.ts` (checked against the real schema with the
-/// script in `macos/README.md`), so an unedited round trip must be exact.
+/// The native editor must hand back exactly what Tiptap's editor would have
+/// stored, so notes imported from the old web app render the same and can
+/// still be loaded by Tiptap. These fixtures are in Tiptap's own `getJSON()`
+/// shape for the extensions in the web app's `lib/editor/extensions.ts`
+/// (see the `web-final` git tag; they were checked against the real schema
+/// before the web app was retired), so an unedited round trip must be exact.
 final class TiptapConverterTests: XCTestCase {
     private func roundTrip(_ json: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let document = try JSONValue.decode(Data(json.utf8))

@@ -1,14 +1,123 @@
 import SwiftUI
 
 /// One board: the canvas, its zoom controls, load/empty/error states, and
-/// the note editor — the native `Board.tsx`.
+/// the note editor.
 struct BoardView: View {
     @ObservedObject var store: BoardStore
+    @ObservedObject private var files: FilesModel
     @EnvironmentObject private var appModel: AppModel
     @EnvironmentObject private var themeStore: ThemeStore
+    @AppStorage("filesSidebarCollapsed") private var sidebarCollapsed = false
+    @AppStorage("filesReaderWidth") private var readerWidthPreference = 520.0
+    @State private var dragStartWidth: CGFloat?
+
+    init(store: BoardStore) {
+        self.store = store
+        _files = ObservedObject(wrappedValue: store.files)
+    }
+
+    /// The narrowest the board keeps while the reader is open.
+    private static let minimumBoardWidth: CGFloat = 320
+    private static let minimumReaderWidth: CGFloat = 280
 
     var body: some View {
         let palette = themeStore.theme.palette
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                if sidebarCollapsed {
+                    FilesRail(model: files, theme: themeStore.theme) { sidebarCollapsed = false }
+                } else {
+                    FilesSidebar(model: files, theme: themeStore.theme) { sidebarCollapsed = true }
+                    FilesStyle(theme: themeStore.theme).hairline.frame(width: 1)
+                }
+                if files.isReaderOpen {
+                    let width = readerWidth(in: geometry.size.width)
+                    ReaderPane(model: files, theme: themeStore.theme)
+                        .frame(width: width)
+                    resizeHandle(currentWidth: width, total: geometry.size.width)
+                }
+                boardPane(palette)
+            }
+        }
+        .navigationTitle(store.board.name)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    appModel.backToDashboard()
+                } label: {
+                    Label("Boards", systemImage: "chevron.left")
+                }
+                .help("Back to your boards")
+            }
+            ToolbarItem(placement: .status) {
+                Text(saveStatusText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .accessibilityLabel(saveStatusText)
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                ThemeToggle()
+                Button {
+                    sidebarCollapsed.toggle()
+                } label: {
+                    Label("Files", systemImage: "sidebar.left")
+                }
+                .help(sidebarCollapsed ? "Show files" : "Hide files")
+                Button {
+                    store.canvas?.fitView()
+                } label: {
+                    Label("Fit View", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .help("Fit all notes in view")
+                Button {
+                    store.canvas?.addNoteAtCenter()
+                } label: {
+                    Label("Add Note", systemImage: "plus")
+                }
+                .help("Add a note")
+                .disabled(store.status != .ready)
+            }
+        }
+        .task {
+            await store.load()
+        }
+        .task {
+            await files.load()
+        }
+    }
+
+    /// The reader's width: the saved one, kept inside what the window allows.
+    private func readerWidth(in total: CGFloat) -> CGFloat {
+        let sidebar: CGFloat = sidebarCollapsed ? 37 : FilesSidebar.width + 1
+        let available = total - sidebar - Self.minimumBoardWidth - 6
+        return min(max(CGFloat(readerWidthPreference), Self.minimumReaderWidth), max(Self.minimumReaderWidth, available))
+    }
+
+    private func resizeHandle(currentWidth: CGFloat, total: CGFloat) -> some View {
+        let style = FilesStyle(theme: themeStore.theme)
+        return style.hairline
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .padding(.horizontal, 2.5)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let start = dragStartWidth ?? currentWidth
+                        dragStartWidth = start
+                        let sidebar: CGFloat = sidebarCollapsed ? 37 : FilesSidebar.width + 1
+                        let limit = max(Self.minimumReaderWidth, total - sidebar - Self.minimumBoardWidth - 6)
+                        readerWidthPreference = Double(min(max(start + drag.translation.width, Self.minimumReaderWidth), limit))
+                    }
+                    .onEnded { _ in dragStartWidth = nil }
+            )
+            .accessibilityLabel("Resize the reader")
+    }
+
+    private func boardPane(_ palette: ThemePalette) -> some View {
         ZStack {
             CanvasRepresentable(store: store, theme: themeStore.theme)
 
@@ -29,47 +138,8 @@ struct BoardView: View {
                     .id(note.id)
             }
         }
+        .frame(minWidth: Self.minimumBoardWidth)
         .background(palette.canvasBackground.swiftUI)
-        .navigationTitle(store.board.name)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    appModel.backToDashboard()
-                } label: {
-                    Label("Boards", systemImage: "chevron.left")
-                }
-                .help("Back to your boards")
-            }
-            ToolbarItem(placement: .status) {
-                Text(saveStatusText)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .accessibilityLabel(saveStatusText)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                ThemeToggle()
-                Button {
-                    store.canvas?.fitView()
-                } label: {
-                    Label("Fit View", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-                .help("Fit all notes in view")
-                Button {
-                    store.canvas?.addNoteAtCenter()
-                } label: {
-                    Label("Add Note", systemImage: "plus")
-                }
-                .help("Add a note")
-                .disabled(store.status != .ready)
-                Button {
-                    appModel.signOut()
-                } label: {
-                    Label("Log Out", systemImage: "rectangle.portrait.and.arrow.right")
-                }
-                .help("Log out")
-            }
-        }
-        .task { await store.load() }
     }
 
     private var saveStatusText: String {
@@ -90,12 +160,12 @@ struct BoardView: View {
                 .foregroundColor(palette.textTertiary.swiftUI)
                 .allowsHitTesting(false)
         case .error:
-            blockingMessage("Couldn't reach the database.", palette: palette) {
+            blockingMessage("Couldn't load this board.", palette: palette) {
                 Button("Try again") { Task { await store.load() } }
                     .buttonStyle(.pill(.primary, palette))
             }
         case .notFound:
-            blockingMessage("This board doesn't exist, or isn't yours.", palette: palette) {
+            blockingMessage("This board doesn't exist any more.", palette: palette) {
                 Button("Back to your boards") { appModel.backToDashboard() }
                     .buttonStyle(.pill(.primary, palette))
             }
@@ -141,8 +211,7 @@ struct CanvasRepresentable: NSViewRepresentable {
     }
 }
 
-/// React Flow's `<Controls showInteractive={false} />`: zoom in, zoom
-/// out, fit view, stacked bottom-left.
+/// Zoom in, zoom out, fit view, stacked bottom-left.
 struct CanvasControls: View {
     enum Action { case zoomIn, zoomOut, fit }
 

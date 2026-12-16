@@ -11,7 +11,7 @@ struct NoteMapApp: App {
             RootView()
                 .environmentObject(appModel)
                 .environmentObject(themeStore)
-                .frame(minWidth: 820, minHeight: 560)
+                .frame(minWidth: 900, minHeight: 560)
                 .onAppear { appDelegate.appModel = appModel }
         }
         .defaultSize(width: 1240, height: 820)
@@ -31,15 +31,11 @@ struct RootView: View {
                     PageBackground(palette: themeStore.theme.palette)
                     ProgressView().controlSize(.small)
                 }
-            case .notConfigured:
-                NotConfiguredView()
-            case .login:
-                AuthView(mode: .login)
-            case .signup:
-                AuthView(mode: .signup)
+            case .failed(let message):
+                LibraryFailedView(message: message)
             case .dashboard:
-                if let client = appModel.client {
-                    DashboardView(client: client)
+                if let library = appModel.library {
+                    DashboardView(library: library)
                 }
             case .board:
                 if let store = appModel.activeBoard {
@@ -48,24 +44,39 @@ struct RootView: View {
             }
         }
         .task { await appModel.start() }
+        .sheet(isPresented: $appModel.showingImport) {
+            if let library = appModel.library {
+                ImportView(library: library, onFinished: { appModel.libraryDidChange() })
+            }
+        }
     }
 }
 
 struct NoteMapCommands: Commands {
     @ObservedObject var appModel: AppModel
     @ObservedObject var themeStore: ThemeStore
+    @AppStorage("filesSidebarCollapsed") private var filesSidebarCollapsed = false
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Note") { appModel.activeBoard?.canvas?.addNoteAtCenter() }
                 .keyboardShortcut("n")
                 .disabled(appModel.route != .board)
+            Button("Add Files to Board…") { appModel.activeBoard?.files.chooseFilesToAdd() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(appModel.route != .board)
             Button("Back to Boards") { appModel.backToDashboard() }
                 .keyboardShortcut("[")
                 .disabled(appModel.route != .board)
             Divider()
-            Button("Log Out") { appModel.signOut() }
-                .disabled(appModel.route != .board && appModel.route != .dashboard)
+            Button("Show Library in Finder") { appModel.showLibraryInFinder() }
+            Button("Import from Supabase…") { appModel.showingImport = true }
+                .disabled(appModel.route != .dashboard)
+        }
+        CommandGroup(after: .sidebar) {
+            Button(filesSidebarCollapsed ? "Show Files Sidebar" : "Hide Files Sidebar") { filesSidebarCollapsed.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(appModel.route != .board)
         }
         CommandGroup(after: .toolbar) {
             Button("Zoom In") { appModel.activeBoard?.canvas?.zoomIn() }
@@ -88,9 +99,15 @@ struct NoteMapCommands: Commands {
     }
 }
 
-/// Shown when `Config/Supabase.xcconfig` is missing or unfilled.
-struct NotConfiguredView: View {
+/// Shown when the library on disk can't be opened — a newer database
+/// version, a full disk, a damaged file.
+struct LibraryFailedView: View {
     @EnvironmentObject private var themeStore: ThemeStore
+    let message: String
+
+    private var libraryPath: String {
+        (try? LibraryStore.defaultDirectory().path) ?? "Application Support/ScriptumOS"
+    }
 
     var body: some View {
         let palette = themeStore.theme.palette
@@ -98,10 +115,15 @@ struct NotConfiguredView: View {
             PageBackground(palette: palette)
             VStack(alignment: .leading, spacing: 12) {
                 LogoMark(size: 40)
-                Text("ScriptumOS isn't configured yet")
+                Text("ScriptumOS couldn't open your library")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(palette.textPrimary.swiftUI)
-                Text("Copy `macos/Config/Supabase.example.xcconfig` to `Supabase.xcconfig` in the same folder, fill in the same Supabase URL and anon key the web app uses (`NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`), then build and run again.")
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundColor(palette.textSecondary.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Text("Nothing was changed. Your boards are still on disk in \(libraryPath); quit and try again, or restore a copy from its Backups folder.")
                     .font(.system(size: 13))
                     .foregroundColor(palette.textSecondary.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)

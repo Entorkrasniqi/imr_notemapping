@@ -1,74 +1,56 @@
 import AppKit
 
-/// App-wide state: which screen is showing, the Supabase client, and the
-/// open board. Screens are switched here rather than by URL — the native
-/// equivalent of the web app's routes plus `proxy.ts`'s redirects.
+/// App-wide state: which screen is showing, the library, and the open
+/// board. Screens are switched here rather than by URL.
 @MainActor
 final class AppModel: ObservableObject {
     enum Route: Equatable {
-        case launching, notConfigured, login, signup, dashboard, board
+        case launching
+        /// The library couldn't be opened (the message says why).
+        case failed(String)
+        case dashboard
+        case board
     }
 
     @Published private(set) var route: Route = .launching
     @Published private(set) var activeBoard: BoardStore?
+    /// The one-time "Import from Supabase" sheet.
+    @Published var showingImport = false
 
-    let config: AppConfig?
-    let client: SupabaseClient?
+    /// Bumped when something outside the dashboard changed the library
+    /// (an import), so the board list reloads.
+    @Published private(set) var libraryRevision = 0
+
+    private(set) var library: LibraryStore?
     private var pendingFlush: Task<Void, Never>?
-
-    init() {
-        config = AppConfig.load()
-        client = config.map(SupabaseClient.init(config:))
-        client?.onSessionExpired = { [weak self] in
-            self?.activeBoard = nil
-            self?.route = .login
-        }
-    }
 
     private var isRunningTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
+    /// Opens the library on this Mac (creating it on first launch) and
+    /// takes the day's backup.
     func start() async {
         guard route == .launching, !isRunningTests else { return }
-        guard let client else {
-            route = .notConfigured
-            return
-        }
-        route = await client.restoreSession() != nil ? .dashboard : .login
-    }
-
-    func signIn(email: String, password: String) async throws {
-        guard let client else { return }
-        _ = try await client.signIn(email: email, password: password)
-        route = .dashboard
-    }
-
-    /// `false` when the account needs email confirmation before logging in.
-    func signUp(email: String, password: String) async throws -> Bool {
-        guard let client else { return false }
-        guard try await client.signUp(email: email, password: password) != nil else { return false }
-        route = .dashboard
-        return true
-    }
-
-    func showSignup() { route = .signup }
-    func showLogin() { route = .login }
-
-    func signOut() {
-        let board = activeBoard
-        Task {
-            // Save first: once signed out, RLS rejects every write.
-            await board?.flushPendingSave()
-            await client?.signOut()
-            activeBoard = nil
-            route = .login
+        do {
+            let library = try LibraryStore(directory: try LibraryStore.defaultDirectory())
+            self.library = library
+            do {
+                try await library.backUpIfNeeded()
+            } catch {
+                // A failed backup must never keep the app from opening.
+                NSLog("Backup failed: \(error)")
+            }
+            route = .dashboard
+        } catch {
+            NSLog("Could not open the library: \(error)")
+            route = .failed(error.localizedDescription)
         }
     }
 
     func open(_ board: BoardSummary) {
-        guard let client else { return }
-        activeBoard = BoardStore(board: board, client: client)
+        guard let library else { return }
+        activeBoard = BoardStore(board: board, library: library)
         route = .board
     }
 
@@ -79,16 +61,17 @@ final class AppModel: ObservableObject {
         pendingFlush = Task { await board?.flushPendingSave() }
     }
 
+    func libraryDidChange() { libraryRevision += 1 }
+
+    /// Opens the folder holding the database, its backups and attached files.
+    func showLibraryInFinder() {
+        guard let directory = try? LibraryStore.defaultDirectory() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([directory])
+    }
+
     /// The dashboard waits for this so note counts include the last edits.
     func waitForPendingSaves() async {
         await pendingFlush?.value
-    }
-
-    /// Opens the web app in the browser, where billing runs (see
-    /// `Supabase.example.xcconfig` for why).
-    func openWebApp() {
-        guard let url = config?.webAppURL else { return }
-        NSWorkspace.shared.open(url)
     }
 }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The board list — `components/dashboard/Dashboard.tsx`.
+/// The board list.
 struct DashboardView: View {
     @EnvironmentObject private var appModel: AppModel
     @EnvironmentObject private var themeStore: ThemeStore
@@ -11,8 +11,8 @@ struct DashboardView: View {
     @State private var pendingDelete: BoardSummary?
     @FocusState private var renameFocused: Bool
 
-    init(client: SupabaseClient) {
-        _model = StateObject(wrappedValue: DashboardModel(client: client))
+    init(library: LibraryStore) {
+        _model = StateObject(wrappedValue: DashboardModel(library: library))
     }
 
     private let columns = [GridItem(.adaptive(minimum: 250, maximum: 420), spacing: 16)]
@@ -38,28 +38,11 @@ struct DashboardView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 ThemeToggle()
-                PlanBadge(isPro: model.isPro, theme: themeStore.theme)
-                if appModel.config?.webAppURL != nil {
-                    if model.isPro {
-                        Button("Manage billing") { appModel.openWebApp() }
-                            .buttonStyle(.pill(.secondary, palette))
-                            .help("Opens the web app in your browser to manage your subscription")
-                    } else {
-                        Button("Upgrade to Pro") { upgrade() }
-                            .buttonStyle(.pill(.upgrade, palette))
-                            .help("Opens the web app in your browser to upgrade")
-                    }
-                }
-                Button("Log out") { appModel.signOut() }
-                    .buttonStyle(.pill(.secondary, palette))
             }
         }
-        .task {
+        .task(id: appModel.libraryRevision) {
             await appModel.waitForPendingSaves()
             await model.load()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.refreshPlanAfterReturning() }
         }
         .onChange(of: renameFocused) { focused in
             if !focused { commitRename() }
@@ -78,11 +61,6 @@ struct DashboardView: View {
         }
     }
 
-    private func upgrade() {
-        model.beginUpgrade()
-        appModel.openWebApp()
-    }
-
     private func header(_ palette: ThemePalette) -> some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
@@ -94,21 +72,10 @@ struct DashboardView: View {
                               : .system(size: 28, weight: .semibold))
                         .foregroundColor(palette.textPrimary.swiftUI)
                 }
-                Text(model.isPro
-                     ? "Unlimited boards on the Pro plan."
-                     : "\(model.boards.count) of \(BoardsAPI.freePlanBoardLimit) boards used on the free plan.")
-                    .font(.system(size: 13))
-                    .foregroundColor(palette.textSecondary.swiftUI)
-                if !model.isPro {
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(palette.usageTrack.swiftUI)
-                        Capsule()
-                            .fill(model.atLimit ? Color(nsColor: NSColor(hex: 0xf59e0b)) : palette.usageFill.swiftUI)
-                            .frame(width: 192 * min(CGFloat(model.boards.count) / CGFloat(BoardsAPI.freePlanBoardLimit), 1))
-                    }
-                    .frame(width: 192, height: 6)
-                    .animation(.easeOut(duration: 0.5), value: model.boards.count)
-                    .padding(.top, 4)
+                if model.status == .ready {
+                    Text("\(model.boards.count) \(model.boards.count == 1 ? "board" : "boards")")
+                        .font(.system(size: 13))
+                        .foregroundColor(palette.textSecondary.swiftUI)
                 }
             }
             Spacer()
@@ -123,26 +90,15 @@ struct DashboardView: View {
                 Label(model.isCreating ? "Creating…" : "Create board", systemImage: "plus")
             }
             .buttonStyle(.pill(.primary, palette))
-            .disabled(model.isCreating || model.atLimit || model.status != .ready)
-            .help(model.atLimit ? "Free plan is limited to \(BoardsAPI.freePlanBoardLimit) boards" : "")
+            .disabled(model.isCreating || model.status != .ready)
         }
     }
 
     @ViewBuilder
     private func banners(_ palette: ThemePalette) -> some View {
-        if let message = model.limitMessage {
+        if let message = model.message {
             Banner(palette: palette) { Text(message) }
                 .padding(.bottom, 24)
-        } else if model.atLimit {
-            Banner(palette: palette) {
-                Text("You've reached the free plan limit of \(BoardsAPI.freePlanBoardLimit) boards. Delete one, or upgrade to Pro, to create another.")
-                Spacer()
-                if appModel.config?.webAppURL != nil {
-                    Button("Upgrade to Pro") { upgrade() }
-                        .buttonStyle(.pill(.upgrade, palette))
-                }
-            }
-            .padding(.bottom, 24)
         }
     }
 
@@ -155,7 +111,7 @@ struct DashboardView: View {
             }
         case .error:
             VStack(alignment: .leading, spacing: 12) {
-                Text("Couldn't reach the database.")
+                Text("Couldn't read your boards.")
                     .font(.system(size: 13))
                     .foregroundColor(palette.textSecondary.swiftUI)
                 Button("Try again") { Task { await model.load() } }
@@ -315,7 +271,7 @@ private struct BoardCard: View {
         .accessibilityLabel(title)
     }
 
-    /// "3 minutes ago", "yesterday" — `formatRelativeTime` in Dashboard.tsx.
+    /// "3 minutes ago", "yesterday".
     static func relativeTime(_ date: Date) -> String {
         let seconds = Int(Date().timeIntervalSince(date).rounded())
         let formatter = RelativeDateTimeFormatter()
@@ -332,9 +288,8 @@ private struct BoardCard: View {
     }
 }
 
-/// A soft gradient cover picked by hashing the board id, the same way the
-/// web dashboard picks one of its six (so a board has the same cover in
-/// both apps), with a faint dot pattern on top.
+/// A soft gradient cover picked by hashing the board id (one of six, so a
+/// board always has the same cover), with a faint dot pattern on top.
 private struct BoardCover: View {
     let boardID: String
 
@@ -343,7 +298,7 @@ private struct BoardCover: View {
         (0xe0f2fe, 0xf0f9ff), (0xede9fe, 0xf5f3ff), (0xccfbf1, 0xf0fdfa),
     ]
 
-    /// `(hash * 31 + charCode) >>> 0` over UTF-16 units, as in `coverClassFor`.
+    /// `(hash * 31 + charCode)` over UTF-16 units.
     private var colors: [Color] {
         var hash: UInt32 = 0
         for unit in boardID.utf16 { hash = hash &* 31 &+ UInt32(unit) }
@@ -406,37 +361,6 @@ private struct Banner<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(palette.bannerBackground.swiftUI))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.bannerBorder.swiftUI, lineWidth: 1))
-    }
-}
-
-private struct PlanBadge: View {
-    let isPro: Bool
-    let theme: Theme
-
-    var body: some View {
-        Text(isPro ? "PRO" : "FREE")
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.6)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundColor(foreground)
-            .background(Capsule().fill(background))
-            .overlay(Capsule().stroke(border, lineWidth: 1))
-    }
-
-    private var foreground: Color {
-        if isPro { return Color(nsColor: theme == .light ? NSColor(hex: 0xb45309) : NSColor(hex: 0xfcd34d)) }
-        return theme.palette.textSecondary.swiftUI
-    }
-
-    private var background: Color {
-        if isPro { return Color(nsColor: theme == .light ? NSColor(hex: 0xfef3c7) : NSColor(hex: 0xf59e0b, alpha: 0.18)) }
-        return theme.palette.secondaryButtonBackground.swiftUI
-    }
-
-    private var border: Color {
-        if isPro { return Color(nsColor: theme == .light ? NSColor(hex: 0xfde68a) : NSColor(hex: 0xf59e0b, alpha: 0.3)) }
-        return theme.palette.secondaryButtonBorder.swiftUI
     }
 }
 
