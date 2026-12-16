@@ -29,23 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure the Supabase connection
-        env:
-          SUPABASE_URL: ${{ secrets.MAC_SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.MAC_SUPABASE_ANON_KEY }}
-          WEB_URL: ${{ vars.MAC_WEB_URL }}
-        run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::error::Set the MAC_SUPABASE_URL and MAC_SUPABASE_ANON_KEY secrets — see docs/DEVOPS.md §7"; exit 1
-          fi
-          # xcconfig treats `//` as a comment — see Config/Supabase.example.xcconfig.
-          escape() { printf '%s' "$1" | sed 's#//#/$()/#'; }
-          {
-            echo "SUPABASE_URL = $(escape "$SUPABASE_URL")"
-            echo "SUPABASE_ANON_KEY = $SUPABASE_ANON_KEY"
-            echo "NOTEMAP_WEB_URL = $(escape "$WEB_URL")"
-          } > Config/Supabase.xcconfig
-
       - name: Import the Developer ID certificate
         if: env.HAS_SIGNING == 'true'
         env:
