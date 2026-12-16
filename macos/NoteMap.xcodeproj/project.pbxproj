@@ -20,9 +20,7 @@
 		A10000000000000000000F01 /* ScriptumOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ScriptumOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000F02 /* NoteMapTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NoteMapTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000F03 /* NoteMap.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NoteMap.xcconfig; sourceTree = "<group>"; };
-		A10000000000000000000F04 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000F05 /* NoteMap.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NoteMap.entitlements; sourceTree = "<group>"; };
-		A10000000000000000000F06 /* Supabase.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Supabase.example.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -79,8 +77,6 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000F03 /* NoteMap.xcconfig */,
-				A10000000000000000000F06 /* Supabase.example.xcconfig */,
-				A10000000000000000000F04 /* Info.plist */,
 				A10000000000000000000F05 /* NoteMap.entitlements */,
 			);
 			path = Config;
@@ -301,7 +297,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ScriptumOS;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -330,7 +325,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ScriptumOS;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";

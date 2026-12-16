@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The web app's three themes (`lib/theme/theme-context.tsx`). As there,
-/// the choice is the user's explicit pick, persisted locally, and defaults
-/// to light rather than following the OS setting.
+/// The app's three themes, ported from the old web app (see the
+/// `web-final` git tag). The choice is the user's explicit pick, persisted
+/// locally, and defaults to light rather than following the OS setting.
 enum Theme: String, CaseIterable, Identifiable {
     case light, dark, blueprint
 
@@ -252,7 +252,7 @@ struct ThemePalette {
 
 @MainActor
 final class ThemeStore: ObservableObject {
-    /// Same key the web app uses for localStorage.
+    /// The key name the web app used for its localStorage setting.
     private static let storageKey = "notemap-theme"
 
     @Published var theme: Theme {

@@ -1,17 +1,8 @@
-# Weekly update pull requests for npm packages and the GitHub Actions the
-# workflows use — each one goes through CI like any other change. See
-# docs/DEVOPS.md §8.
+# Weekly update pull requests for the GitHub Actions the workflows use —
+# each one goes through CI like any other change. The Mac app has no
+# third-party dependencies to update. See docs/DEVOPS.md.
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

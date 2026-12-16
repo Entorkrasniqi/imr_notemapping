@@ -3,10 +3,11 @@ import AppKit
 /// Converts between a Tiptap document (`JSONValue`) and the attributed
 /// text the native editor works on.
 ///
-/// This is the piece that lets both clients edit the same notes: whatever
-/// the native editor writes back has to be a document the web app's
-/// Tiptap schema (`lib/editor/extensions.ts`) accepts and renders the same
-/// way. So the export side mirrors Tiptap's own `getJSON()` output — same
+/// Notes are stored on disk as Tiptap JSON — the format the old web app
+/// used, so boards imported from it open exactly as they were. Whatever the
+/// native editor writes back has to stay a document Tiptap's schema (the
+/// web app's `lib/editor/extensions.ts`, see the `web-final` git tag)
+/// accepts. So the export side mirrors Tiptap's own `getJSON()` output — same
 /// node shapes, same always-present attrs, same mark order — and repairs
 /// anything the schema would reject (a list item must start with a
 /// paragraph, a document needs at least one block). Nodes this editor has

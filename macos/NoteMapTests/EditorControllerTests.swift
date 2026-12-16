@@ -11,10 +11,11 @@ final class EditorControllerTests: XCTestCase {
     private var textView: NoteTextView!
 
     private func open(_ json: String) throws {
-        let client = SupabaseClient(config: AppConfig(
-            supabaseURL: URL(string: "http://localhost:54321")!, supabaseAnonKey: "test", webAppURL: nil))
-        // The store never reaches `.ready`, so nothing is ever sent.
-        store = BoardStore(board: BoardSummary(id: "board", name: "Test", updatedAt: Date(), noteCount: 0), client: client)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("EditorControllerTests-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = try LibraryStore(directory: directory)
+        // The store never reaches `.ready`, so nothing is ever saved.
+        store = BoardStore(board: BoardSummary(id: "board", name: "Test", updatedAt: Date(), noteCount: 0), library: library)
         noteID = store.addNote(centeredAt: .zero)
         store.updateContent(noteID, try JSONValue.decode(Data(json.utf8)))
 

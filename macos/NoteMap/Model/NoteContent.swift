@@ -1,11 +1,11 @@
 import Foundation
 
-/// Helpers for a note's Tiptap document — a port of the web app's
-/// `lib/editor/content.ts`, working on `JSONValue` instead of Tiptap's
-/// `JSONContent`. Behavior matches the web version except where noted.
+/// Helpers for a note's Tiptap document — a port of the old web app's
+/// `lib/editor/content.ts` (see the `web-final` git tag), working on
+/// `JSONValue` instead of Tiptap's `JSONContent`.
 enum NoteContent {
-    /// Same cap as the web app: base64 inflates a file by about a third and
-    /// the whole note lives in one `jsonb` value.
+    /// Images live inside the note as base64 (about a third bigger than the
+    /// file), so they're capped to keep a single note small.
     static let maxImageBytes = 8 * 1024 * 1024
 
     static var emptyParagraph: JSONValue { .node("paragraph") }

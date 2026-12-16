@@ -1,4 +1,5 @@
-# Local Supabase config — same role as the web app's .env.local.
+# A local Supabase config file from when the app signed in to Supabase; no
+# longer used, but kept ignored in case a copy is still lying around.
 Config/Supabase.xcconfig
 
 # Xcode per-user state and build output.

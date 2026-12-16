@@ -105,7 +105,7 @@ struct PageBackground: View {
 
 /// The app's rounded "pill" buttons.
 struct PillButtonStyle: ButtonStyle {
-    enum Kind { case primary, secondary, upgrade }
+    enum Kind { case primary, secondary }
 
     let kind: Kind
     let palette: ThemePalette
@@ -113,7 +113,7 @@ struct PillButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: kind == .upgrade ? .semibold : .medium))
+            .font(.system(size: 13, weight: .medium))
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .foregroundColor(foreground)
@@ -128,7 +128,6 @@ struct PillButtonStyle: ButtonStyle {
         switch kind {
         case .primary: return palette.primaryButtonText.swiftUI
         case .secondary: return palette.secondaryButtonText.swiftUI
-        case .upgrade: return .white
         }
     }
 
@@ -136,9 +135,6 @@ struct PillButtonStyle: ButtonStyle {
         switch kind {
         case .primary: return AnyShapeStyle(palette.primaryButtonBackground.swiftUI)
         case .secondary: return AnyShapeStyle(palette.secondaryButtonBackground.swiftUI)
-        case .upgrade:
-            return AnyShapeStyle(LinearGradient(colors: [Color(nsColor: NSColor(hex: 0xf59e0b)), Color(nsColor: NSColor(hex: 0xfbbf24))],
-                                                startPoint: .leading, endPoint: .trailing))
         }
     }
 
@@ -146,7 +142,6 @@ struct PillButtonStyle: ButtonStyle {
         switch kind {
         case .primary: return palette.primaryButtonBorder.swiftUI
         case .secondary: return palette.secondaryButtonBorder.swiftUI
-        case .upgrade: return .clear
         }
     }
 }

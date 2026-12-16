@@ -29,7 +29,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
       - name: Unit tests
-        run: xcodebuild test -project NoteMap.xcodeproj -scheme NoteMap -destination 'platform=macOS' -quiet
+        # The timeouts keep one stuck test from holding the runner for the full 30 minutes.
+        run: |
+          xcodebuild test -project NoteMap.xcodeproj -scheme NoteMap -destination 'platform=macOS' -quiet \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300
       - name: Universal Release build (Intel + Apple Silicon)
         run: |
           xcodebuild build -project NoteMap.xcodeproj -scheme NoteMap -configuration Release \

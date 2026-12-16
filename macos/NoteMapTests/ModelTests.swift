@@ -11,28 +11,6 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try JSONValue.decode(value.encodedData()), value)
     }
 
-    /// `content` can't be SQL NULL — `{}` in the database is `nil` in the
-    /// app and back (board-mapping.ts).
-    func testEmptyContentMapping() {
-        let row = NodeRow(id: "n", board_id: "b", type: "note", position_x: 1, position_y: 2,
-                          width: 240, height: 56, content: .object([:]), expanded_height: nil)
-        let node = BoardMapping.noteNode(from: row)
-        XCTAssertNil(node.content)
-        XCTAssertEqual(BoardMapping.row(from: node, boardID: "b").content, .object([:]))
-    }
-
-    /// PostgREST rejects a bulk insert whose objects don't share keys.
-    func testRowsEncodeExplicitNulls() throws {
-        let node = NodeRow(id: "n", board_id: "b", type: "note", position_x: 0, position_y: 0,
-                           width: 240, height: 56, content: .object([:]), expanded_height: nil)
-        let edge = EdgeRow(id: "e", board_id: "b", source_node_id: "n", target_node_id: "m",
-                           source_handle: nil, target_handle: "left-0.5")
-        let nodeJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(node)) as? [String: Any]
-        let edgeJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edge)) as? [String: Any]
-        XCTAssertTrue(nodeJSON?["expanded_height"] is NSNull)
-        XCTAssertTrue(edgeJSON?["source_handle"] is NSNull)
-    }
-
     func testTitleAndBodyHelpersMatchWeb() throws {
         let content = try JSONValue.decode(Data(#"""
         {"type":"doc","content":[
