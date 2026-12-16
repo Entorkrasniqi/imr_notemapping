@@ -240,14 +240,19 @@ enum Snapshot {
         }
     }
 
-    /// The text a person would read in the image (on-device OCR).
+    /// The text a person would read in the image (on-device OCR), as one line
+    /// with single spaces. Vision decides for itself where a piece of text
+    /// ends — on a 1x display (a CI runner) it returns "SECOND" and "FILE"
+    /// separately — so its line breaks say nothing about layout. Keeping them
+    /// would also let an "is not visible" check pass for text that is there.
     static func recognizedText(in rep: NSBitmapImageRep) -> String {
         guard let cgImage = rep.cgImage else { return "" }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         try? VNImageRequestHandler(cgImage: cgImage).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        let pieces = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return pieces.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func save(_ rep: NSBitmapImageRep, name: String) {
