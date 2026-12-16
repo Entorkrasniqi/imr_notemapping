@@ -1,35 +1,80 @@
 # ScriptumOS for Mac
 
-ScriptumOS is the native macOS version of the NoteMap web app (SwiftUI +
-AppKit), built as a **universal binary**, so the same app runs natively on
-Apple Silicon and Intel Macs. It runs on macOS 13 Ventura or later.
+ScriptumOS is a native macOS app (SwiftUI + AppKit) for mind-mapping: boards
+you pan and zoom, with rich-text notes you move, resize and connect with
+arrows, and a files sidebar for the papers, documents and links you're working
+from. It's built as a **universal binary** (Apple Silicon and Intel) and runs
+on macOS 13 Ventura or later (the arrow-key shortcuts in the files list need
+macOS 14). The window is at least 900 pt wide.
 
 The app ships as `ScriptumOS.app` (bundle id `com.scriptumos.ScriptumOS`).
 The Xcode project, target, scheme, and source folders are still named
 `NoteMap`.
 
-It talks to the **same Supabase project** as the web app: same tables, same
-Row Level Security, same accounts. No database changes are needed, and
-boards and notes edited in one app show up in the other.
+It is a **personal, offline, single-user app**: there is no account and no
+server. Everything lives on your Mac. The only time it talks to the network is
+the one-time import below; nothing you open in the reader loads from the web.
+
+## Where your data is
+
+The app is sandboxed, so its library is inside its container:
+
+```
+~/Library/Containers/com.scriptumos.ScriptumOS/Data/Library/Application Support/ScriptumOS/
+  library.sqlite        boards, notes, arrows, file records
+  Files/<board>/<file>  attached PDFs, images, documents
+  Backups/              library-YYYY-MM-DD.sqlite, one per day, last 14 kept
+```
+
+**File ▸ Show Library in Finder** opens that folder. To restore a backup,
+quit the app and copy a `Backups/library-….sqlite` over `library.sqlite`
+(delete `library.sqlite-wal` and `library.sqlite-shm` next to it). Backups
+cover the database only; attached files are covered by Time Machine.
 
 ## Setup
 
-1. Copy `Config/Supabase.example.xcconfig` to `Config/Supabase.xcconfig` and
-   fill in the two public values from the web app's `.env.local`
-   (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`). The file is
-   gitignored. Only the anon key goes here, never the service-role key or any
-   Stripe secret.
-2. Open `NoteMap.xcodeproj` in Xcode 16 or later, pick the **NoteMap** scheme
-   and **My Mac**, and press Run.
+Open `NoteMap.xcodeproj` in Xcode 16 or later, pick the **NoteMap** scheme and
+**My Mac**, and press Run. There is nothing to configure.
 
-Without step 1 the app still builds, and shows a "not configured" screen.
-
-To install it in Applications with a shortcut on your Desktop (run again
-after code changes to update it):
+To install it in Applications with a shortcut on your Desktop (run again after
+code changes to update it):
 
 ```sh
 sh macos/scripts/install.sh
 ```
+
+## Files and reading
+
+Each board has a files sidebar on the left (**Files** in the toolbar, or
+⌃⌘S, collapses it). Add files with the sidebar's buttons, **File ▸ Add Files to
+Board…** (⇧⌘O), or by dragging them in; add a web address with the link button.
+Double-click a file (or press Return) to read it in a tab beside the board;
+selecting text works as in any app, so a quote can be copied into a note.
+
+| Kind | Shown as |
+| --- | --- |
+| PDF | PDFKit: page count, zoom, find (with highlights), password prompt |
+| Images (PNG, JPEG, GIF, WebP) | fit / actual size / zoom |
+| Text, Markdown | text; Markdown is rendered (headings, lists, code, links; raw HTML is shown as text, images as their description) |
+| Word (.docx) | headings, bold/italic/underline, bulleted and numbered lists, links, tables. Images show as “[image]”; text boxes, headers, footers and footnotes are left out |
+| PowerPoint (.pptx) | each slide's title, bullets, tables and speaker notes, in presentation order. Layout, images and animations aren't shown ("Open in Default App" for those) |
+| EPUB | chapter by chapter with the book's own styling; scripts are off and nothing loads from the internet |
+| Links | open in your browser |
+
+A file's kind is decided by its **contents**, not its name, so a PDF named
+`.txt` is still a PDF, and a renamed zip is refused. Old binary `.doc`/`.ppt`,
+SVG, and anything else unrecognised is turned away with a message. Files are
+**copied** into the library (the original is never touched); removing one from
+the board deletes the copy. Limit: 512 MB per file.
+
+## Importing your boards from the old web app
+
+**File ▸ Import from Supabase…** copies every board, note, arrow and file from
+the hosted Supabase project the web app used. It is read-only toward Supabase,
+keeps the original ids, and is safe to run again (boards already in the library
+are skipped, so nothing you edited locally is overwritten). The `NoteMap/Import/`
+folder exists only for this; delete it (and the menu item) once you've
+imported and checked your boards.
 
 ## Building for Intel and Apple Silicon
 
@@ -58,44 +103,38 @@ notarized. Once you have an Apple Developer account:
 Until then, testers can open the app with right-click ▸ Open (on macOS 15 and
 later: System Settings ▸ Privacy & Security ▸ Open Anyway).
 
-## How it maps to the web app
+## How it works
 
-| Web | Mac |
-| --- | --- |
-| `lib/supabase/*.ts` | `NoteMap/Supabase/` — Auth and PostgREST over plain HTTP, no dependencies |
-| `lib/supabase/board-mapping.ts`, `lib/editor/content.ts` | `NoteMap/Model/` |
-| `components/dashboard/Dashboard.tsx` | `NoteMap/Dashboard/` |
-| `components/canvas/Board.tsx`, `NoteNode.tsx`, `DeletableEdge.tsx`, `hooks/` | `NoteMap/Board/` |
-| `components/canvas/NoteEditorModal.tsx`, `components/editor/` | `NoteMap/Editor/` |
-| `lib/theme/`, `components/theme/` | `NoteMap/Theme/` |
+- **`Persistence/`** — `LibraryStore`, an actor over SQLite (the copy that ships
+  with macOS, no dependencies). Every save is one transaction, so a failure
+  writes nothing. The schema is versioned with `PRAGMA user_version`; to change
+  it, append a migration to `LibraryStore.migrations` and never edit one that
+  has shipped.
+- **`Files/`** — the sidebar (`FilesSidebar`, `FilesModel`), the tabbed reader
+  (`ReaderPane`) and one viewer per kind. File kinds are detected in
+  `FileFormat.swift`; `ZipArchive` is a small, bounded zip reader (no
+  encryption/zip64, zip-slip and size-bomb protection) that Word, PowerPoint and
+  EPUB all go through. `DocxRenderer`, `PowerPointDeck` and `EpubBook` read the
+  Office/EPUB XML directly: Apple's own .docx importer drops paragraph styles,
+  and Quick Look can't preview a .pptx inside a sandboxed app (it falls back to
+  one small picture of the first slide).
+- **`Board/`** — the canvas and `BoardStore`, which tracks which notes changed
+  and saves only those, 400 ms after the last edit (and on leaving a board or
+  quitting).
+- **`Editor/TiptapConverter.swift`** converts a note's stored Tiptap JSON to the
+  text the native editor edits, and back. Notes stay in that format on disk, so
+  notes imported from the web app open exactly as they were. Anything the
+  editor can't edit (tables, mentions, …) passes through untouched.
+- **`Board/EdgeGeometry.swift`** routes arrows. Edges store the handle ids
+  React Flow used on the web (`right-0.5`, `top-left`, …), so imported arrows
+  attach to the same points.
 
-Two pieces are what keep the two apps compatible:
+## Notes on behaviour
 
-- **`Editor/TiptapConverter.swift`** converts a note's Tiptap JSON to the text
-  the native editor edits, and back. Its output has the same shape as
-  Tiptap's own `getJSON()` for the extensions in `lib/editor/extensions.ts`.
-  Anything it can't edit (tables, mentions, …) passes through untouched.
-- **`Board/EdgeGeometry.swift`** is a port of React Flow's handle positions
-  and smooth-step routing. Edges store React Flow handle ids (`right-0.5`,
-  `top-left`, …), so arrows attach to the same points in both apps.
-
-## Differences from the web app
-
-- **Billing opens the browser.** The Stripe Checkout and Portal routes
-  authenticate with the web session cookie, so "Upgrade to Pro" and "Manage
-  billing" open `NOTEMAP_WEB_URL`. The app re-checks the plan when you come
-  back to it. Doing checkout natively would need those two routes to also
-  accept a bearer token, which is a small server change.
-- **Trackpad**: two-finger scrolling pans and pinching zooms. On the web,
-  scrolling zooms. A mouse wheel still zooms, and ⌘-scroll always does.
+- **Trackpad**: two-finger scrolling pans and pinching zooms. A mouse wheel
+  zooms, and ⌘-scroll always does.
 - **Undo on the canvas** restores positions, sizes, and which notes exist, but
-  keeps any text you've typed since. On the web, undoing a move also reverts
-  later typing in that note.
-- **Saving** writes only the rows that changed, instead of the whole board,
-  and pending changes are flushed when you leave a board, log out, or quit.
-- **Notes whose first block is an image** (an image dropped on an empty tile)
-  keep the image when you edit them. The web editor treats that image as the
-  title and drops it on the first edit.
+  keeps any text you've typed since.
 - **Paste from other apps** keeps bold, italic, underline, strikethrough,
   alignment, and the toolbar's own colors, and drops other fonts and sizes.
   Copy and paste between notes keeps everything.
@@ -103,14 +142,20 @@ Two pieces are what keep the two apps compatible:
 ## Tests
 
 ```sh
-xcodebuild test -project NoteMap.xcodeproj -scheme NoteMap -destination 'platform=macOS'
+xcodebuild test -project NoteMap.xcodeproj -scheme NoteMap -destination 'platform=macOS' \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 60
 ```
 
-The Tiptap fixtures in `NoteMapTests/` are in the exact shape the web app's
-editor produces, and the edge-routing expectations were captured from React
-Flow's own `getSmoothStepPath`. If you change a fixture or upgrade Tiptap,
-recheck the fixtures against the real schema from the repository root:
+(The timeout flags keep a stuck test from hanging the run.) Besides unit tests,
+`ReaderRenderTests` draws the real sidebar and readers off-screen, reads the
+pixels back with OCR to check the text is actually visible, and saves PNGs to
+the app container's temp folder (`…/Data/tmp/ScriptumOS-snapshots/`) so you can
+look at them. The Word, PowerPoint and EPUB fixtures in `NoteMapTests/Fixtures/`
+are real files made by python-docx / python-pptx and a hand-built EPUB;
+`scripts/make-test-fixtures.py` regenerates them.
 
-```sh
-node --experimental-strip-types --no-warnings macos/scripts/check-tiptap-fixtures.mjs
-```
+The Tiptap fixtures in `NoteMapTests/` are in the exact shape Tiptap's
+`getJSON()` produced for the old web app's editor (they were checked against
+its real schema before the web app was retired; that code is at the git tag
+`web-final`), and the edge-routing expectations were captured from React
+Flow's own `getSmoothStepPath`.

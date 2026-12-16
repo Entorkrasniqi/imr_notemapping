@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ScriptumOS
 
-## Getting Started
+A personal, local-first mind-mapping app for macOS. Boards are an infinite
+canvas of rich-text notes joined by arrows, with a files sidebar (PDF, Word,
+PowerPoint, EPUB, images, text, Markdown, links) and a reader beside the
+canvas. Everything is stored on your Mac; there is no account and no server.
 
-First, run the development server:
+The app lives in [`macos/`](macos/README.md): SwiftUI + AppKit, no
+third-party dependencies, universal binary (Apple Silicon and Intel),
+macOS 13 or later.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```sh
+open macos/NoteMap.xcodeproj        # Run: scheme NoteMap, My Mac
+sh macos/scripts/install.sh         # build and install to /Applications
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Docs
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- [`macos/README.md`](macos/README.md) — building, where your data is, the
+  files sidebar, importing from the old web app
+- [`docs/architecture.md`](docs/architecture.md) — how the app is put together
+- [`docs/database.md`](docs/database.md) — the SQLite library, backups,
+  migrations
+- [`docs/SECURITY.md`](docs/SECURITY.md) — sandbox, opening untrusted files
+- [`docs/DEVOPS.md`](docs/DEVOPS.md) — tests, CI, releases
+- [`docs/roadmap.md`](docs/roadmap.md) — what's done and what's next
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## The old web app
 
-## Learn More
+This repository used to be a Next.js + Supabase + Stripe web app. It was
+retired in December 2026. The last commit that contains it is the tag
+`web-final`:
 
-To learn more about Next.js, take a look at the following resources:
+```sh
+git checkout web-final
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`research_notes/` and `reports/` are market research from the web-app days.
