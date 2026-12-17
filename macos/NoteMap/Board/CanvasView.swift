@@ -180,6 +180,11 @@ final class CanvasView: NSView {
         Dictionary(uniqueKeysWithValues: store.nodes.map { ($0.id, $0) })
     }
 
+    /// A note offers its ✕ while the pointer is over it or it's selected.
+    private func showsDeleteButton(_ id: String) -> Bool {
+        hoveredNodeID == id || store.selectedNodeIDs.contains(id)
+    }
+
     private func deleteButtonRect(for frame: CGRect) -> CGRect {
         CGRect(x: frame.maxX - 6 - 20, y: frame.minY + 6, width: 20, height: 20)
     }
@@ -219,9 +224,10 @@ final class CanvasView: NSView {
         let ring = NoteHandles.gap + NoteHandles.edgeSize / 2
         for node in drawOrder.reversed() {
             let frame = node.frame
-            if store.selectedNodeIDs.contains(node.id) {
-                if deleteButtonRect(for: frame).contains(point) { return .nodeDeleteButton(node.id) }
-                if let handle = resizeHandle(at: point, for: frame) { return .resize(node.id, handle) }
+            // The ✕ works exactly while it is shown.
+            if showsDeleteButton(node.id), deleteButtonRect(for: frame).contains(point) { return .nodeDeleteButton(node.id) }
+            if store.selectedNodeIDs.contains(node.id), let handle = resizeHandle(at: point, for: frame) {
+                return .resize(node.id, handle)
             }
             if frame.insetBy(dx: -ring, dy: -ring).contains(point) && !frame.insetBy(dx: 2, dy: 2).contains(point),
                let closest = NoteHandles.closest(to: point, in: frame, within: ring + 2) {
@@ -274,7 +280,30 @@ final class CanvasView: NSView {
     /// "+ Add note": a new note in the middle of what's currently visible.
     func addNoteAtCenter() {
         guard store.status == .ready, !isBlocked else { return }
-        store.addNote(centeredAt: viewport.toFlow(viewCenter))
+        var center = viewport.toFlow(viewCenter)
+        // Step down and right past a note already there, so it isn't hidden.
+        func taken() -> Bool {
+            let x = center.x - NoteMetrics.newNoteWidth / 2
+            let y = center.y - NoteMetrics.newNoteHeight / 2
+            return store.nodes.contains { abs($0.position.x - x) < 1 && abs($0.position.y - y) < 1 }
+        }
+        while taken() {
+            center.x += 24
+            center.y += 24
+        }
+        store.addNote(centeredAt: center)
+    }
+
+    /// ⌘↩ makes a note, wherever the focus is on the board except in a text
+    /// field. While a note is open the same keys save and close it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        guard flags == .command, event.keyCode == 36 || event.keyCode == 76, // Return, keypad Enter
+              !isBlocked, store.status == .ready, !(window?.firstResponder is NSText)
+        else { return super.performKeyEquivalent(with: event) }
+        // Holding the keys down must not fill the board with notes.
+        if !event.isARepeat { addNoteAtCenter() }
+        return true
     }
 
     private func animate(to target: Viewport, duration: CFTimeInterval) {
@@ -500,7 +529,7 @@ final class CanvasView: NSView {
             drawCentered("···", in: CGRect(x: inner.minX, y: inner.maxY - 20, width: inner.width, height: 20),
                          font: .systemFont(ofSize: 14), color: palette.noteMoreHint)
         }
-        if selected {
+        if showsDeleteButton(node.id) {
             drawCentered("✕", in: deleteButtonRect(for: frame), font: .systemFont(ofSize: 12), color: palette.noteDeleteGlyph)
         }
         context.restoreGState()
