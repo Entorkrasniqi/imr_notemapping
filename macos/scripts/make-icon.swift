@@ -16,6 +16,8 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
             blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
 }
 
+let blue = 0x061c8a
+
 /// A rounded rectangle with the continuous corners macOS uses.
 func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
     RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect).cgPath
@@ -40,16 +42,9 @@ func render(pixels: Int) -> CGImage {
         ctx.restoreGState()
     }
 
-    // The blue tile, on the standard macOS icon grid.
+    // The tile, one flat blue, on the standard macOS icon grid.
     let tile = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 185)
-    fill(tile, rgb(0x2563eb), shadow: rgb(0, 0.28), drop: 12, blur: 28)
-    ctx.saveGState()
-    ctx.addPath(tile)
-    ctx.clip()
-    let gradient = CGGradient(colorsSpace: space, colors: [rgb(0x4a93ff), rgb(0x1d4ed8)] as CFArray,
-                              locations: [0, 1])!
-    ctx.drawLinearGradient(gradient, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
-    ctx.restoreGState()
+    fill(tile, rgb(blue), shadow: rgb(0, 0.28), drop: 12, blur: 28)
 
     // The fine detail turns to mush at 32 px and below, so simplify there.
     let small = pixels <= 32
@@ -64,12 +59,12 @@ func render(pixels: Int) -> CGImage {
     ctx.strokePath()
 
     for note in [CGRect(x: 232, y: 252, width: 344, height: 252), CGRect(x: 448, y: 520, width: 344, height: 252)] {
-        fill(rounded(note, 52), rgb(0xffffff), shadow: rgb(0x0b2a78, 0.35), drop: 10, blur: 30)
+        fill(rounded(note, 52), rgb(0xffffff), shadow: rgb(0, 0.35), drop: 10, blur: 30)
 
         let lines: [(rect: CGRect, color: Int)] = small
-            ? [(CGRect(x: note.minX + 64, y: note.midY - 30, width: 216, height: 60), 0x1d4ed8)]
-            : [(CGRect(x: note.minX + 54, y: note.minY + 78, width: 236, height: 30), 0x1d4ed8),
-               (CGRect(x: note.minX + 54, y: note.minY + 146, width: 180, height: 30), 0x93b4f5)]
+            ? [(CGRect(x: note.minX + 64, y: note.midY - 30, width: 216, height: 60), blue)]
+            : [(CGRect(x: note.minX + 54, y: note.minY + 78, width: 236, height: 30), blue),
+               (CGRect(x: note.minX + 54, y: note.minY + 146, width: 180, height: 30), 0x9ba4d0)]
         for line in lines {
             ctx.addPath(rounded(line.rect, line.rect.height / 2))
             ctx.setFillColor(rgb(line.color))
