@@ -23,14 +23,21 @@ struct FormattingToolbar: View {
                                  palette: palette) { controller.toggleHeading(level) }
                 }
                 divider
-                fontMenu(state)
-                divider
-                fontSizeField(state)
+                // Code has one font and size; its language is picked there instead.
+                if state.codeBlock {
+                    languageMenu(state)
+                } else {
+                    fontMenu(state)
+                    divider
+                    fontSizeField(state)
+                }
                 divider
                 ToggleButton(label: Image(systemName: "list.bullet"), title: "Bullet list", active: state.bulletList,
                              palette: palette) { controller.toggleList(.bulletList) }
                 ToggleButton(label: Image(systemName: "list.number"), title: "Numbered list", active: state.orderedList,
                              palette: palette) { controller.toggleList(.orderedList) }
+                ToggleButton(label: Image(systemName: "chevron.left.forwardslash.chevron.right"), title: "Code block (⌥⌘C)",
+                             active: state.codeBlock, palette: palette) { controller.toggleCodeBlock() }
                 divider
                 ForEach(alignments, id: \.value) { alignment in
                     ToggleButton(label: Image(systemName: alignment.icon), title: alignment.title,
@@ -78,6 +85,21 @@ struct FormattingToolbar: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("Font")
+    }
+
+    /// Which language the code block is colored as — the guess can be wrong.
+    private func languageMenu(_ state: EditorController.ToolbarState) -> some View {
+        Menu {
+            Button("Plain code") { controller.setCodeLanguage(nil) }
+            ForEach(CodeLanguage.allCases, id: \.self) { language in
+                Button(language.label) { controller.setCodeLanguage(language) }
+            }
+        } label: {
+            Text(state.codeLanguage?.label ?? "Plain code").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Code language")
     }
 
     private func fontSizeField(_ state: EditorController.ToolbarState) -> some View {

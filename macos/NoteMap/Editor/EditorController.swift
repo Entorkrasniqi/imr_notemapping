@@ -15,6 +15,8 @@ final class EditorController: NSObject, ObservableObject {
         var headingLevel: Int?
         var bulletList = false
         var orderedList = false
+        var codeBlock = false
+        var codeLanguage: CodeLanguage?
         var align = "left"
         var fontFamily = ""
         var fontSize = ""
@@ -55,6 +57,8 @@ final class EditorController: NSObject, ObservableObject {
     private var theme: Theme
     private var context: TextStyleContext
     private var pendingShortcutLocation: Int?
+    /// The text view's own substitution settings, switched off inside code.
+    private var substitutions: (correction: Bool, replacement: Bool, smartInsert: Bool)?
     private(set) weak var textView: NoteTextView?
     private weak var layoutManager: NoteLayoutManager?
 
@@ -82,6 +86,8 @@ final class EditorController: NSObject, ObservableObject {
         self.layoutManager = layoutManager
         textView.controller = self
         textView.delegate = self
+        substitutions = (textView.isAutomaticSpellingCorrectionEnabled, textView.isAutomaticTextReplacementEnabled,
+                         textView.smartInsertDeleteEnabled)
         applyThemeToTextView()
 
         let imported = TiptapConverter.importDocument(initialBody, context: context)
@@ -90,6 +96,7 @@ final class EditorController: NSObject, ObservableObject {
         isLoading = false
         trailingBlock = imported.trailingBlock
         updateTrailingBlockFromText()
+        refreshCode()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         syncTypingAttributes()
         refreshToolbar()
@@ -104,6 +111,7 @@ final class EditorController: NSObject, ObservableObject {
         storage.beginEditing()
         TextStyler.restyle(storage, range: NSRange(location: 0, length: storage.length), context: context)
         storage.endEditing()
+        refreshCode()
         syncTypingAttributes(force: true)
         textView?.needsDisplay = true
     }
@@ -112,6 +120,7 @@ final class EditorController: NSObject, ObservableObject {
         textView?.insertionPointColor = theme.palette.editorText
         textView?.placeholderColor = theme.palette.editorBodyPlaceholder
         layoutManager?.markerColor = theme.palette.editorText
+        layoutManager?.codeColors = .of(theme)
     }
 
     func setTitle(_ newTitle: String) {
@@ -268,6 +277,16 @@ final class EditorController: NSObject, ObservableObject {
         if force || currentBlock != paragraph.block || currentMarks != marks {
             textView.typingAttributes = TextStyler.attributes(marks: marks, block: paragraph.block, context: context)
         }
+        updateTextSubstitutions()
+    }
+
+    /// Autocorrect and smart paste would quietly rewrite code.
+    private func updateTextSubstitutions() {
+        guard let textView, let substitutions else { return }
+        let inCode = (textView.typingAttributes[.noteBlock] as? BlockStyle)?.isCode == true
+        textView.isAutomaticSpellingCorrectionEnabled = !inCode && substitutions.correction
+        textView.isAutomaticTextReplacementEnabled = !inCode && substitutions.replacement
+        textView.smartInsertDeleteEnabled = !inCode && substitutions.smartInsert
     }
 
     // MARK: - Toolbar state
@@ -307,6 +326,8 @@ final class EditorController: NSObject, ObservableObject {
         }
         state.bulletList = firstBlock.containers.contains { $0.kind == .bulletList }
         state.orderedList = firstBlock.containers.contains { $0.kind == .orderedList }
+        state.codeBlock = !selected.isEmpty && selected.allSatisfy(\.isCode)
+        if state.codeBlock { state.codeLanguage = CodeLanguage(name: firstBlock.attrs["language"]?.stringValue) }
         if let align = firstBlock.textAlign, ["left", "center", "right", "justify"].contains(align) {
             state.align = align
         }
@@ -384,8 +405,9 @@ final class EditorController: NSObject, ObservableObject {
         let ranges = textView.selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         guard let firstRange = ranges.first else {
             // No selection: the change applies to what's typed next.
-            let marks = transform(textView.typingAttributes[.noteMarks] as? InlineMarks ?? .plain)
             let block = textView.typingAttributes[.noteBlock] as? BlockStyle ?? .paragraph
+            guard !block.isCode else { return }
+            let marks = transform(textView.typingAttributes[.noteMarks] as? InlineMarks ?? .plain)
             textView.typingAttributes = TextStyler.attributes(marks: marks, block: block, context: context)
             refreshToolbar()
             return
@@ -394,8 +416,10 @@ final class EditorController: NSObject, ObservableObject {
         guard textView.shouldChangeText(in: union, replacementString: nil) else { return }
         storage.beginEditing()
         for range in ranges {
-            storage.enumerateAttribute(.noteMarks, in: range) { value, subrange, _ in
-                storage.addAttribute(.noteMarks, value: transform(value as? InlineMarks ?? .plain), range: subrange)
+            storage.enumerateAttributes(in: range) { attributes, subrange, _ in
+                guard (attributes[.noteBlock] as? BlockStyle)?.isCode != true else { return }
+                let marks = attributes[.noteMarks] as? InlineMarks ?? .plain
+                storage.addAttribute(.noteMarks, value: transform(marks), range: subrange)
             }
             TextStyler.restyle(storage, range: range, context: context)
         }
@@ -580,6 +604,9 @@ final class EditorController: NSObject, ObservableObject {
             storage.beginEditing()
             for index in changed where paragraphs[index].full.length > 0 {
                 storage.addAttribute(.noteBlock, value: blocks[index], range: paragraphs[index].full)
+                if blocks[index].isCode {
+                    storage.addAttribute(.noteMarks, value: InlineMarks.plain, range: paragraphs[index].full)
+                }
                 TextStyler.restyle(storage, range: paragraphs[index].full, context: context)
             }
             storage.endEditing()
@@ -594,8 +621,135 @@ final class EditorController: NSObject, ObservableObject {
         } else {
             textView.didChangeText()
         }
+        refreshCode()
         textView.needsDisplay = true
         refreshToolbar()
+    }
+
+    // MARK: - Code blocks
+
+    var isCaretInCode: Bool {
+        guard let textView else { return false }
+        let paragraphs = self.paragraphs()
+        guard let index = paragraphIndex(containing: textView.rangeForUserTextChange.location, in: paragraphs) else { return false }
+        return paragraphs[index].block.isCode
+    }
+
+    /// Images and other embedded content. A code block holds only text, so
+    /// a line with one of these is never turned into code — it would be lost.
+    private func hasAtom(_ paragraph: Paragraph) -> Bool {
+        guard let storage = textView?.textStorage else { return false }
+        var found = false
+        storage.enumerateAttribute(.noteAtom, in: paragraph.content) { value, _, _ in
+            if value != nil { found = true }
+        }
+        return found
+    }
+
+    private static func makeCode(_ blocks: inout [BlockStyle], at indices: [Int], language: CodeLanguage?) {
+        let group = UUID()
+        let attrs: [String: JSONValue] = ["language": language.map { .string($0.rawValue) } ?? .null]
+        for index in indices {
+            let block = blocks[index]
+            blocks[index] = BlockStyle(kind: .codeLine(group), attrs: attrs,
+                                       containers: block.containers, startsItem: block.startsItem)
+        }
+    }
+
+    /// The selected lines become one code block, or, if they all are code
+    /// already, ordinary paragraphs again.
+    func toggleCodeBlock() {
+        guard let storage = textView?.textStorage else { return }
+        let paragraphs = self.paragraphs()
+        let targets = selectedParagraphIndices(paragraphs).filter { !hasAtom(paragraphs[$0]) }
+        guard !targets.isEmpty else { return }
+        var blocks = paragraphs.map(\.block)
+        if targets.allSatisfy({ blocks[$0].isCode }) {
+            for index in targets { blocks[index] = blocks[index].asTextblock(.paragraph) }
+        } else {
+            let string = storage.string as NSString
+            let text = targets.map { string.substring(with: paragraphs[$0].content) }.joined(separator: "\n")
+            Self.makeCode(&blocks, at: targets, language: CodeDetector.language(of: text))
+        }
+        apply(blocks, over: paragraphs)
+    }
+
+    /// Relabels the whole block the caret is in.
+    func setCodeLanguage(_ language: CodeLanguage?) {
+        let paragraphs = self.paragraphs()
+        guard let first = selectedParagraphIndices(paragraphs).first, paragraphs[first].block.isCode else { return }
+        let kind = paragraphs[first].block.kind
+        var blocks = paragraphs.map(\.block)
+        for index in blocks.indices where blocks[index].kind == kind {
+            var attrs = blocks[index].attrs
+            attrs["language"] = language.map { .string($0.rawValue) } ?? .null
+            blocks[index] = blocks[index].with(attrs: attrs)
+        }
+        apply(blocks, over: paragraphs)
+    }
+
+    /// The caret's line becomes an empty code block.
+    private func startCodeBlock(_ language: CodeLanguage?) {
+        let paragraphs = self.paragraphs()
+        var blocks = paragraphs.map(\.block)
+        Self.makeCode(&blocks, at: selectedParagraphIndices(paragraphs), language: language)
+        apply(blocks, over: paragraphs)
+    }
+
+    /// The language name if `text` is a Markdown fence: ``` or ```java.
+    private static func fenceName(_ text: String) -> String? {
+        guard text.hasPrefix("```") else { return nil }
+        let name = text.dropFirst(3)
+        return name.allSatisfy { $0.isLetter || $0 == "+" } ? String(name) : nil
+    }
+
+    /// Display-only dressing for code blocks: room around each box and the
+    /// syntax colors. Nothing here is saved; it's redone after every edit.
+    private func refreshCode() {
+        guard let textView, let storage = textView.textStorage, let layoutManager else { return }
+        let runs = CodeRun.all(in: storage)
+        let spacing: CGFloat = 16
+        let emptyLineKind = storage.string.hasSuffix("\n") ? trailingBlock?.kind : nil
+
+        storage.beginEditing()
+        for run in runs {
+            // The empty last line of the note may still belong to this block.
+            let continues = NSMaxRange(run.range) == storage.length && emptyLineKind == run.kind
+            for (index, line) in run.lines.enumerated() {
+                let block = storage.attribute(.noteBlock, at: line.location, effectiveRange: nil) as? BlockStyle ?? run.block
+                let style = TextStyler.paragraphStyle(block: block, context: context).mutableCopy() as! NSMutableParagraphStyle
+                style.paragraphSpacingBefore = index == 0 ? spacing : 0
+                style.paragraphSpacing = index == run.lines.count - 1 && !continues ? spacing : 0
+                if storage.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle != style {
+                    storage.addAttribute(.paragraphStyle, value: style, range: line)
+                }
+            }
+        }
+        storage.endEditing()
+
+        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+        let colors = CodeColors.of(theme)
+        let string = storage.string as NSString
+        for run in runs {
+            for found in CodeHighlighter.tokens(in: string.substring(with: run.range), language: run.language) {
+                let range = NSRange(location: run.range.location + found.range.location, length: found.range.length)
+                layoutManager.addTemporaryAttribute(.foregroundColor, value: colors.color(for: found.token), forCharacterRange: range)
+            }
+            textView.setSpellingState(0, range: run.range)
+        }
+        textView.needsDisplay = true
+    }
+
+    private func insertNewline(at location: Int) {
+        guard let textView, let storage = textView.textStorage, location <= storage.length else { return }
+        let block = location > 0
+            ? storage.attribute(.noteBlock, at: location - 1, effectiveRange: nil) as? BlockStyle ?? .paragraph
+            : .paragraph
+        let range = NSRange(location: location, length: 0)
+        guard textView.shouldChangeText(in: range, replacementString: "\n") else { return }
+        storage.replaceCharacters(in: range, with: NSAttributedString(
+            string: "\n", attributes: TextStyler.attributes(marks: .plain, block: block, context: context)))
+        textView.didChangeText()
     }
 
     // MARK: - Keys
@@ -606,6 +760,19 @@ final class EditorController: NSObject, ObservableObject {
         let paragraphs = self.paragraphs()
         guard let index = paragraphIndex(containing: location, in: paragraphs) else { return false }
         let paragraph = paragraphs[index]
+
+        if paragraph.block.isCode { return handleCodeNewline(at: index, in: paragraphs) }
+        // "```java" then Return starts a code block, as typing "``` " does.
+        if paragraph.block.kind == .paragraph, paragraph.block.innermostList == nil,
+           location == NSMaxRange(paragraph.content), let storage = textView.textStorage,
+           let name = Self.fenceName((storage.string as NSString).substring(with: paragraph.content)) {
+            guard textView.shouldChangeText(in: paragraph.content, replacementString: "") else { return false }
+            storage.replaceCharacters(in: paragraph.content, with: "")
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: paragraph.content.location, length: 0))
+            startCodeBlock(CodeLanguage(name: name))
+            return true
+        }
 
         // Return on an empty list item or quoted line leaves the list/quote.
         if paragraph.content.length == 0, !paragraph.block.containers.isEmpty {
@@ -630,6 +797,118 @@ final class EditorController: NSObject, ObservableObject {
         return false
     }
 
+    /// Return inside code keeps the line's indentation. On the second blank
+    /// line at the end of a block it leaves the block, as in Tiptap.
+    private func handleCodeNewline(at index: Int, in paragraphs: [Paragraph]) -> Bool {
+        guard let textView, let storage = textView.textStorage else { return false }
+        let paragraph = paragraphs[index]
+        let kind = paragraph.block.kind
+
+        // Blank lines still hold the indentation Return carried over.
+        func isBlank(_ line: Paragraph) -> Bool {
+            (storage.string as NSString).substring(with: line.content).allSatisfy(\.isWhitespace)
+        }
+        if index > 0, paragraphs[index - 1].block.kind == kind, isBlank(paragraph), isBlank(paragraphs[index - 1]),
+           index == paragraphs.count - 1 || paragraphs[index + 1].block.kind != kind {
+            // Drops the blank line above and this line's spaces.
+            let start = paragraphs[index - 1].content.location
+            let empty = NSRange(location: start, length: NSMaxRange(paragraph.content) - start)
+            guard textView.shouldChangeText(in: empty, replacementString: "") else { return true }
+            storage.replaceCharacters(in: empty, with: "")
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: empty.location, length: 0))
+            let updated = self.paragraphs()
+            var blocks = updated.map(\.block)
+            blocks[index - 1] = blocks[index - 1].asTextblock(.paragraph)
+            apply(blocks, over: updated)
+            return true
+        }
+
+        let location = textView.selectedRange().location
+        let before = (storage.string as NSString).substring(
+            with: NSRange(location: paragraph.content.location, length: location - paragraph.content.location))
+        var indent = String(before.prefix { $0 == " " || $0 == "\t" })
+        if let last = before.trimmingCharacters(in: .whitespaces).last, "{[(:".contains(last) { indent += "    " }
+        textView.insertText("\n" + indent, replacementRange: textView.selectedRange())
+        return true
+    }
+
+    /// ↓ at the very end of a note that finishes with code adds an ordinary
+    /// line below it — otherwise there's nowhere to carry on writing.
+    private func handleMoveDown() -> Bool {
+        guard let textView, let storage = textView.textStorage, textView.selectedRange().length == 0,
+              textView.selectedRange().location == storage.length, paragraphs().last?.block.isCode == true
+        else { return false }
+        insertNewline(at: storage.length)
+        let updated = paragraphs()
+        var blocks = updated.map(\.block)
+        blocks[updated.count - 1] = .paragraph
+        apply(blocks, over: updated)
+        textView.setSelectedRange(NSRange(location: storage.length, length: 0))
+        syncTypingAttributes(force: true)
+        return true
+    }
+
+    /// Tab and ⇧Tab inside code: four spaces at the caret, or in and out by
+    /// four for every selected line.
+    private func indentCode(_ selected: [Int], in paragraphs: [Paragraph], outdent: Bool) {
+        guard let textView, let storage = textView.textStorage else { return }
+        if !outdent, textView.selectedRange().length == 0 {
+            textView.insertText("    ", replacementRange: textView.selectedRange())
+            return
+        }
+        // Last line first, so the earlier ranges stay valid.
+        for index in selected.reversed() where paragraphs[index].block.isCode {
+            let content = paragraphs[index].content
+            var range = NSRange(location: content.location, length: 0)
+            var replacement = "    "
+            if outdent {
+                let line = (storage.string as NSString).substring(with: content)
+                range.length = line.hasPrefix("\t") ? 1 : line.prefix(4).prefix { $0 == " " }.count
+                replacement = ""
+                if range.length == 0 { continue }
+            } else if content.length == 0 {
+                continue
+            }
+            guard textView.shouldChangeText(in: range, replacementString: replacement) else { continue }
+            storage.replaceCharacters(in: range, with: NSAttributedString(
+                string: replacement,
+                attributes: TextStyler.attributes(marks: .plain, block: paragraphs[index].block, context: context)))
+            textView.didChangeText()
+        }
+    }
+
+    /// Tab leaves a code box from the end of its last line of code. Anywhere
+    /// else, and on a blank line, it indents.
+    private func canLeaveCode(from index: Int, in paragraphs: [Paragraph]) -> Bool {
+        guard let textView, let storage = textView.textStorage else { return false }
+        let line = paragraphs[index]
+        let selection = textView.selectedRange()
+        return line.block.isCode && selection.length == 0 && selection.location == NSMaxRange(line.content)
+            && (index == paragraphs.count - 1 || paragraphs[index + 1].block.kind != line.block.kind)
+            && !(storage.string as NSString).substring(with: line.content).allSatisfy(\.isWhitespace)
+    }
+
+    /// Puts the caret on an ordinary line right below the code box ending at
+    /// `index`, adding one unless an empty one is already there.
+    private func leaveCode(after index: Int, in paragraphs: [Paragraph]) {
+        guard let textView else { return }
+        let end = NSMaxRange(paragraphs[index].content)
+        let next = index + 1
+        let emptyLineBelow = next < paragraphs.count && paragraphs[next].content.length == 0
+            && paragraphs[next].block.kind == .paragraph
+        if !emptyLineBelow {
+            textView.breakUndoCoalescing()
+            insertNewline(at: end)
+            let updated = self.paragraphs()
+            var blocks = updated.map(\.block)
+            blocks[next] = BlockStyle.paragraph.with(containers: blocks[index].containers)
+            apply(blocks, over: updated)
+        }
+        textView.setSelectedRange(NSRange(location: end + 1, length: 0))
+        syncTypingAttributes(force: true)
+    }
+
     /// Backspace at the start of a list item or quoted line takes it out
     /// of the list/quote before it would merge with the line above.
     private func handleBackspace() -> Bool {
@@ -638,6 +917,15 @@ final class EditorController: NSObject, ObservableObject {
         let paragraphs = self.paragraphs()
         guard let index = paragraphIndex(containing: location, in: paragraphs) else { return false }
         let block = paragraphs[index].block
+        // Backspace in an empty code block removes the box.
+        if block.isCode, paragraphs[index].content.length == 0,
+           index == 0 || paragraphs[index - 1].block.kind != block.kind,
+           index == paragraphs.count - 1 || paragraphs[index + 1].block.kind != block.kind {
+            var blocks = paragraphs.map(\.block)
+            blocks[index] = block.asTextblock(.paragraph)
+            apply(blocks, over: paragraphs)
+            return true
+        }
         guard location == paragraphs[index].content.location,
               block.isListItemStart || block.containers.last?.kind == .blockquote else { return false }
         var blocks = paragraphs.map(\.block)
@@ -649,6 +937,14 @@ final class EditorController: NSObject, ObservableObject {
     private func handleTab(outdent: Bool) -> Bool {
         let paragraphs = self.paragraphs()
         let selected = selectedParagraphIndices(paragraphs)
+        if selected.contains(where: { paragraphs[$0].block.isCode }) {
+            if !outdent, let line = selected.first, canLeaveCode(from: line, in: paragraphs) {
+                leaveCode(after: line, in: paragraphs)
+            } else {
+                indentCode(selected, in: paragraphs, outdent: outdent)
+            }
+            return true
+        }
         guard selected.contains(where: { paragraphs[$0].block.innermostList != nil }) else { return false }
         var blocks = paragraphs.map(\.block)
         for index in selected where blocks[index].innermostList != nil {
@@ -683,8 +979,12 @@ final class EditorController: NSObject, ObservableObject {
         case "### ": action = { self.toggleHeading(3) }
         case "> ": action = { self.wrapInBlockquote() }
         default:
-            guard prefix.hasSuffix(". "), let number = Int(prefix.dropLast(2)), number >= 0 else { return }
-            action = { self.toggleList(.orderedList, start: number) }
+            if let name = Self.fenceName(String(prefix.dropLast())) {
+                action = { self.startCodeBlock(CodeLanguage(name: name)) }
+            } else {
+                guard prefix.hasSuffix(". "), let number = Int(prefix.dropLast(2)), number >= 0 else { return }
+                action = { self.toggleList(.orderedList, start: number) }
+            }
         }
 
         guard textView.shouldChangeText(in: prefixRange, replacementString: "") else { return }
@@ -708,11 +1008,98 @@ final class EditorController: NSObject, ObservableObject {
     }
 
     func pastePlainText(_ string: String?) -> Bool {
+        pasteText(string, monospaced: false)
+    }
+
+    private func pasteText(_ string: String?, monospaced: Bool) -> Bool {
         guard let textView, let string else { return false }
-        let marks = textView.typingAttributes[.noteMarks] as? InlineMarks ?? .plain
+        let inCode = isCaretInCode
+        let marks = inCode ? .plain : textView.typingAttributes[.noteMarks] as? InlineMarks ?? .plain
         let text = Self.normalizeNewlines(string)
+        let becomesCode = !inCode && shouldBecomeCode(text, monospaced: monospaced)
+        let start = textView.rangeForUserTextChange.location
         let pasted = NSAttributedString(string: text, attributes: TextStyler.attributes(marks: marks, block: .paragraph, context: context))
-        return insert(adoptingCurrentBlock(pasted))
+        guard insert(adoptingCurrentBlock(pasted)) else { return false }
+        if becomesCode {
+            startNewUndoStep()
+            convertPasteToCode(NSRange(location: start, length: (text as NSString).length),
+                               language: CodeDetector.language(of: text))
+        }
+        return true
+    }
+
+    /// Ends the undo step that's open and begins another, so what follows is
+    /// undone on its own. The new one is closed when the event is over, as
+    /// the first would have been.
+    private func startNewUndoStep() {
+        guard let textView, let undo = textView.undoManager else { return }
+        textView.breakUndoCoalescing()
+        guard undo.groupingLevel == 1 else { return }
+        undo.endUndoGrouping()
+        undo.beginUndoGrouping()
+    }
+
+    private func shouldBecomeCode(_ text: String, monospaced: Bool) -> Bool {
+        guard let textView else { return false }
+        let multiline = text.components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count > 1
+        if !multiline {
+            // A short snippet dropped into a sentence stays in the sentence.
+            let range = textView.rangeForUserTextChange
+            let paragraphs = self.paragraphs()
+            guard let index = paragraphIndex(containing: range.location, in: paragraphs),
+                  range.location == paragraphs[index].content.location,
+                  NSMaxRange(range) >= NSMaxRange(paragraphs[index].content) else { return false }
+        }
+        // Several lines in a code font (copied from an editor or terminal) are
+        // code even when the text alone doesn't say so.
+        return CodeDetector.looksLikeCode(text) || (monospaced && multiline)
+    }
+
+    /// Turns just-pasted plain text into a code block. Done after the paste,
+    /// as its own undo step, so ⌘Z gives the plain text back.
+    private func convertPasteToCode(_ pasted: NSRange, language: CodeLanguage?) {
+        guard let textView, let storage = textView.textStorage, NSMaxRange(pasted) <= storage.length else { return }
+        var start = pasted.location
+        var end = NSMaxRange(pasted)
+        while end > start, (storage.string as NSString).character(at: end - 1) == 0x0A { end -= 1 }
+        guard end > start else { return }
+
+        // Give the code lines of its own if it landed in the middle of one.
+        if end < storage.length, (storage.string as NSString).character(at: end) != 0x0A {
+            insertNewline(at: end)
+        }
+        if start > 0, (storage.string as NSString).character(at: start - 1) != 0x0A {
+            insertNewline(at: start)
+            start += 1
+            end += 1
+        }
+        let paragraphs = self.paragraphs()
+        let targets = paragraphs.indices.filter {
+            let location = paragraphs[$0].content.location
+            return location >= start && location < end && !hasAtom(paragraphs[$0])
+        }
+        var blocks = paragraphs.map(\.block)
+        Self.makeCode(&blocks, at: targets, language: language)
+        apply(blocks, over: paragraphs)
+        textView.setSelectedRange(NSRange(location: min(end, storage.length), length: 0))
+        syncTypingAttributes(force: true)
+    }
+
+    /// Whether nearly all of the copied text was in a monospaced font.
+    static func isMonospaced(_ text: NSAttributedString) -> Bool {
+        var monospaced = 0
+        var other = 0
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            let visible = (text.string as NSString).substring(with: range).filter { !$0.isWhitespace }.count
+            if font.isFixedPitch || font.fontDescriptor.symbolicTraits.contains(.monoSpace) {
+                monospaced += visible
+            } else {
+                other += visible
+            }
+        }
+        return monospaced > 0 && monospaced >= 9 * other
     }
 
     /// Rich text from other apps (or a browser — including the web app):
@@ -721,6 +1108,9 @@ final class EditorController: NSObject, ObservableObject {
     /// otherwise land in the note as one-off styles.
     func pasteRichText(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard let data = pasteboard.data(forType: type) else { return false }
+        // Code keeps its exact text: converting HTML or RTF can mangle indentation.
+        let plain = pasteboard.string(forType: .string).map(Self.normalizeNewlines)
+        if isCaretInCode, let plain { return pastePlainText(plain) }
         let foreign: NSAttributedString?
         if type == .html {
             foreign = NSAttributedString(html: data, documentAttributes: nil)
@@ -728,6 +1118,10 @@ final class EditorController: NSObject, ObservableObject {
             foreign = NSAttributedString(rtf: data, documentAttributes: nil)
         }
         guard let foreign else { return pastePlainText(pasteboard.string(forType: .string)) }
+        if let plain {
+            let monospaced = Self.isMonospaced(foreign)
+            if shouldBecomeCode(plain, monospaced: monospaced) { return pasteText(plain, monospaced: monospaced) }
+        }
 
         let result = NSMutableAttributedString()
         foreign.enumerateAttributes(in: NSRange(location: 0, length: foreign.length)) { attributes, range, _ in
@@ -869,6 +1263,7 @@ extension EditorController: NSTextViewDelegate {
         guard !isLoading else { return }
         bodyEdited = true
         updateTrailingBlockFromText()
+        refreshCode()
         pushContent()
         // Numbering of later list items may have changed.
         textView?.needsDisplay = true
@@ -891,12 +1286,22 @@ extension EditorController: NSTextViewDelegate {
         return true
     }
 
+    /// No red spelling underlines under code.
+    func textView(_ textView: NSTextView, shouldSetSpellingState value: Int, range affectedCharRange: NSRange) -> Int {
+        guard let storage = textView.textStorage, affectedCharRange.location < storage.length,
+              let block = storage.attribute(.noteBlock, at: affectedCharRange.location, effectiveRange: nil) as? BlockStyle,
+              block.isCode
+        else { return value }
+        return 0
+    }
+
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
         case #selector(NSResponder.insertNewline(_:)): return handleNewline()
         case #selector(NSResponder.deleteBackward(_:)): return handleBackspace()
         case #selector(NSResponder.insertTab(_:)): return handleTab(outdent: false)
         case #selector(NSResponder.insertBacktab(_:)): return handleTab(outdent: true)
+        case #selector(NSResponder.moveDown(_:)): return handleMoveDown()
         case #selector(NSResponder.cancelOperation(_:)):
             close()
             return true
