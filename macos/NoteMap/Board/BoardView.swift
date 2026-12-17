@@ -74,7 +74,7 @@ struct BoardView: View {
                 } label: {
                     Label("Add Note", systemImage: "plus")
                 }
-                .help("Add a note")
+                .help("Add a note (⌘↩ or ⌘N)")
                 .disabled(store.status != .ready)
             }
         }
@@ -171,7 +171,7 @@ struct BoardView: View {
             }
         case .ready:
             if store.nodes.isEmpty && store.editingNoteID == nil {
-                Text("Double-click anywhere, or press “+ Add note”, to create your first note.")
+                Text("Double-click anywhere, or press ⌘↩, to create your first note.")
                     .font(.system(size: 13))
                     .foregroundColor(palette.textTertiary.swiftUI)
                     .multilineTextAlignment(.center)

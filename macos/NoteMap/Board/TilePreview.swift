@@ -53,7 +53,9 @@ enum TilePreview {
         case "codeBlock":
             let text = node.children.compactMap { $0["text"]?.stringValue }.joined()
             let firstLine = text.components(separatedBy: "\n").first ?? ""
-            return .node("paragraph", content: firstLine.isEmpty ? [] : [.object(["type": .string("text"), "text": .string(firstLine)])])
+            // Kept as code, so the tile shows it in the code font.
+            return .node("codeBlock", attrs: node.attrs,
+                         content: firstLine.isEmpty ? [] : [.object(["type": .string("text"), "text": .string(firstLine)])])
         default:
             for child in node.children {
                 if let found = firstTextblock(in: child) { return found }

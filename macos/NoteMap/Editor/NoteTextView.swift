@@ -35,6 +35,10 @@ final class NoteTextView: NSTextView {
                 controller.toggleHeading(level)
                 return true
             }
+            if key == "c" {
+                controller.toggleCodeBlock()
+                return true
+            }
         case [.command, .shift]:
             switch event.keyCode {
             case 26: controller.toggleList(.orderedList); return true // 7
@@ -68,7 +72,11 @@ final class NoteTextView: NSTextView {
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard let controller else { return super.readSelection(from: pboard, type: type) }
         switch type {
-        case .noteMapFragment: return controller.pasteFragment(pboard.data(forType: type))
+        case .noteMapFragment:
+            // Inside a code block only the text matters, not its old formatting.
+            return controller.isCaretInCode
+                ? controller.pastePlainText(pboard.string(forType: .string))
+                : controller.pasteFragment(pboard.data(forType: type))
         case .fileURL: return controller.pasteImageFiles(from: pboard)
         case .rtf, .html: return controller.pasteRichText(from: pboard, type: type)
         case .string: return controller.pastePlainText(pboard.string(forType: .string))
@@ -111,13 +119,16 @@ final class NoteTextView: NSTextView {
 
 /// Draws what isn't text in a note body: list markers (bullets and
 /// numbers — computed, not stored, just as the browser draws them for
-/// `<ul>`/`<ol>`) and the bar beside blockquotes.
+/// `<ul>`/`<ol>`), the bar beside blockquotes and the box behind code.
 final class NoteLayoutManager: NSLayoutManager {
     var markerColor: NSColor = .labelColor
+    var codeColors = CodeColors.of(.light)
     /// Block style of an empty last paragraph (see `TiptapConverter.Imported`).
     var trailingBlock: BlockStyle?
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        // Before `super`, so the selection is painted on top of the box.
+        drawCodeBoxes(at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage, let container = textContainers.first else { return }
         let string = storage.string as NSString
@@ -142,6 +153,63 @@ final class NoteLayoutManager: NSLayoutManager {
             drawMarker(for: block, paragraphStart: string.length, lineRect: extraLineFragmentRect,
                        baseline: nil, origin: origin, storage: storage, container: container)
         }
+    }
+
+    /// One rounded box behind each code block. All of them on every pass: a
+    /// redraw may cover only a box's padding, which holds no glyphs.
+    private func drawCodeBoxes(at origin: NSPoint) {
+        for rect in codeBoxes() {
+            let box = rect.offsetBy(dx: origin.x, dy: origin.y)
+            let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+            codeColors.fill.setFill()
+            path.fill()
+            codeColors.border.setStroke()
+            path.stroke()
+        }
+    }
+
+    /// The code boxes, in text container coordinates.
+    func codeBoxes() -> [NSRect] {
+        guard let storage = textStorage, let container = textContainers.first else { return [] }
+        let padding: CGFloat = 8
+        var runs = CodeRun.all(in: storage)
+        let endsWithNewline = storage.length == 0 || (storage.string as NSString).character(at: storage.length - 1) == 0x0A
+        // The empty last line of the note can belong to a block, or be one.
+        let emptyLine = endsWithNewline && trailingBlock?.isCode == true && !extraLineFragmentRect.isEmpty
+            ? extraLineFragmentRect : nil
+
+        /// The top or bottom of the letters on the line holding `character`.
+        func edge(of character: Int, bottom: Bool) -> CGFloat {
+            let glyph = glyphIndexForCharacter(at: character)
+            let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = line.minY + location(forGlyphAt: glyph).y
+            let font = storage.attribute(.font, at: character, effectiveRange: nil) as? NSFont ?? .systemFont(ofSize: 14)
+            return bottom ? baseline - font.descender + padding : baseline - font.ascender - padding
+        }
+        func box(block: BlockStyle, top: CGFloat, bottom: CGFloat) -> NSRect {
+            let x = container.lineFragmentPadding + block.indentation
+            return NSRect(x: x, y: top, width: container.containerSize.width - x - container.lineFragmentPadding,
+                          height: bottom - top)
+        }
+
+        var boxes: [NSRect] = []
+        var emptyLineUsed = false
+        if let last = runs.last, let emptyLine, trailingBlock?.kind == last.kind,
+           NSMaxRange(last.range) == storage.length {
+            boxes.append(box(block: last.block, top: edge(of: last.range.location, bottom: false),
+                             bottom: emptyLine.maxY + padding / 2))
+            runs.removeLast()
+            emptyLineUsed = true
+        }
+        for run in runs {
+            boxes.append(box(block: run.block, top: edge(of: run.range.location, bottom: false),
+                             bottom: edge(of: NSMaxRange(run.range) - 1, bottom: true)))
+        }
+        if !emptyLineUsed, let emptyLine, let trailingBlock {
+            boxes.append(box(block: trailingBlock, top: emptyLine.minY - padding / 2,
+                             bottom: emptyLine.maxY + padding / 2))
+        }
+        return boxes
     }
 
     private func decorate(block: BlockStyle, paragraphStart: Int, glyphs: NSRange, origin: NSPoint,

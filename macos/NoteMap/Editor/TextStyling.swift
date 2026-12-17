@@ -273,6 +273,11 @@ enum TextStyler {
         }
     }
 
+    /// Code is set a little smaller than prose, inside a box with this much
+    /// room on each side.
+    static let codeScale: CGFloat = 0.875
+    static let codePadding: CGFloat = 14
+
     static func attributes(marks: InlineMarks, block: BlockStyle, context: TextStyleContext) -> [NSAttributedString.Key: Any] {
         var attributes: [NSAttributedString.Key: Any] = [
             .noteMarks: marks,
@@ -344,6 +349,8 @@ enum TextStyler {
         } else if let level = block.headingLevel {
             size *= headingScale(level)
             weight = .semibold
+        } else if block.isCode {
+            size *= codeScale
         }
         if let explicit = cssLength(marks.fontSize, relativeTo: size) { size = explicit }
         if marks.bold { weight = .bold }
@@ -375,6 +382,12 @@ enum TextStyler {
             style.paragraphSpacing = base * 0.3
         case .codeLine:
             style.lineHeightMultiple = 1.2
+            style.firstLineHeadIndent = block.indentation + codePadding
+            style.headIndent = block.indentation + codePadding
+            style.tailIndent = -codePadding
+            // Tabs four characters wide (a monospaced character is 0.6em).
+            style.tabStops = []
+            style.defaultTabInterval = base * codeScale * 0.6 * 4
         case .paragraph:
             style.lineHeightMultiple = 1.25
             style.paragraphSpacing = base * 0.35

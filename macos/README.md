@@ -67,6 +67,25 @@ SVG, and anything else unrecognised is turned away with a message. Files are
 **copied** into the library (the original is never touched); removing one from
 the board deletes the copy. Limit: 512 MB per file.
 
+## Code in notes
+
+Code sits in a shaded box, in a monospaced font, with its syntax colored (Java,
+Python, JavaScript, TypeScript, Swift, C++ and C). Three ways to make one:
+
+- **Paste it.** Text that looks like code becomes a code box by itself; ⌘Z
+  turns it back into plain text. A short one-line snippet pasted into a sentence
+  stays in the sentence.
+- **Type** three backticks and a space, or a language name and Return
+  (```` ```java ````).
+- **Select lines** and press the `</>` button or ⌥⌘C. The same turns them back.
+
+To carry on below a box, press **Tab** at the end of its last line of code.
+(Return on two blank lines, or ↓ at the very end of the note, do the same.)
+
+Inside a box, the language menu in the toolbar corrects a wrong guess, Return
+keeps the indentation, Tab (anywhere else) and ⇧Tab indent by four spaces, and
+autocorrect and bold/color formatting are off.
+
 ## Importing your boards from the old web app
 
 **File ▸ Import from Supabase…** copies every board, note, arrow and file from
@@ -133,10 +152,15 @@ later: System Settings ▸ Privacy & Security ▸ Open Anyway).
 
 - **Trackpad**: two-finger scrolling pans and pinching zooms. A mouse wheel
   zooms, and ⌘-scroll always does.
+- **New note**: press ⌘↩ or ⌘N, or double-click the canvas. While a note is
+  open, ⌘↩ saves and closes it, so ⌘↩ again starts the next one.
+- **Deleting a note**: hover over it and click the ✕ in its corner (or select it
+  and press Delete). ⌘Z brings it back.
 - **Undo on the canvas** restores positions, sizes, and which notes exist, but
   keeps any text you've typed since.
 - **Paste from other apps** keeps bold, italic, underline, strikethrough,
   alignment, and the toolbar's own colors, and drops other fonts and sizes.
+  Code is pasted as its exact text (see "Code in notes").
   Copy and paste between notes keeps everything.
 
 ## Tests
