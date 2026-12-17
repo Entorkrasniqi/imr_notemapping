@@ -66,6 +66,9 @@ persisted.
 `TiptapConverter` turns it into attributed text for the editor and back;
 anything the editor can't edit (tables, mentions, …) passes through
 untouched. Images live inside the note as base64 (capped at 8 MiB each).
+Code blocks are stored as `codeBlock` nodes with a `language`; their boxes and
+syntax colors (`Editor/CodeSupport.swift`) are drawn on screen only and never
+saved.
 
 **Arrows.** Stored with the React Flow handle ids the web app used
 (`right-0.5`, `top-left`, …) so imported arrows attach at the same points.
