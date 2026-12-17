@@ -152,7 +152,8 @@ final class ReaderRenderTests: XCTestCase {
         let file = try TestFiles.write(Data("The quick brown fox\njumps over the lazy dog".utf8), named: "fox.txt", in: sources)
         _ = try await open(file)
         let rep = await Snapshot.render(ReaderPane(model: model, theme: .dark), size: readerSize(), name: "reader-text-dark", theme: .dark, settle: 1.5)
-        XCTAssertTrue(Snapshot.recognizedText(in: rep).localizedCaseInsensitiveContains("quick brown fox"))
+        let text = Snapshot.recognizedText(in: rep)
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("quick brown fox"), "saw:\n\(text)")
     }
 
     func testWordDocumentShowsTextHeadingsAndTable() async throws {

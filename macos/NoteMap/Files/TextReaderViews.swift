@@ -158,7 +158,11 @@ struct TextReaderView: View {
     }
 
     /// The file's text (UTF-8, falling back to Latin-1) and whether it was cut short.
-    static func readText(at url: URL, maxBytes: Int = TextReaderView.maxBytes) -> (text: String, truncated: Bool)? {
+    ///
+    /// `nonisolated` on purpose: a `View` type is main-actor isolated, so
+    /// without it the "detached" read in `load()` hops back to the main thread
+    /// and a big file would freeze the window while it loads.
+    nonisolated static func readText(at url: URL, maxBytes: Int = TextReaderView.maxBytes) -> (text: String, truncated: Bool)? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         let truncated = data.count > maxBytes
         let head = truncated ? data.prefix(maxBytes) : data
